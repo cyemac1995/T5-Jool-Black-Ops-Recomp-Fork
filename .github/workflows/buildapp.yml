@@ -37,9 +37,11 @@ jobs:
           chmod +x tools/android/*.sh
           ./tools/android/setup.sh
 
-      - name: Inspect android folder and build APK
+      - name: Build APK with JDK 17
         run: |
-          ls -la tools/android android
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
