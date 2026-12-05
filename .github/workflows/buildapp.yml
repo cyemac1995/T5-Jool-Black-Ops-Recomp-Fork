@@ -134,9 +134,15 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           java -version
 
+          mkdir -p "$HOME/.gradle"
+          if [ -f android/gradle.properties ]; then
+            sed -i '/org\.gradle\.offline/d' android/gradle.properties
+          fi
+          printf "org.gradle.offline=false\n" >> "$HOME/.gradle/gradle.properties"
+
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
           mkdir -p ../out
           find app/build/outputs/apk -name "*.apk" -exec cp {} ../out/T5Jool-alpha.apk \;
