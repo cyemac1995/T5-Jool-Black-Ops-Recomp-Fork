@@ -37,19 +37,40 @@ jobs:
           chmod +x tools/android/*.sh
           ./tools/android/setup.sh
 
-      - name: Stage native libraries and build APK with JDK 17
+      - name: Build libmain.so and stage native libraries
         run: |
-          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
-          export PATH="$JAVA_HOME/bin:$PATH"
-          java -version
-
           DEPS="${T5_DEPS:-$HOME/t5jool-android}"
-          JNI_SRC="$DEPS/prefix/jnilibs/arm64-v8a"
+          SDK="${ANDROID_HOME:-$DEPS/sdk}"
+          NDK_VER="27.2.12479018"
+          NDK="$SDK/ndk/$NDK_VER"
+          CMAKE="$SDK/cmake/3.22.1/bin/cmake"
+          NINJA="$SDK/cmake/3.22.1/bin/ninja"
+          PREFIX="$DEPS/prefix"
+          JNI_SRC="$PREFIX/jnilibs/arm64-v8a"
           JNI_DST="android/app/src/main/jniLibs/arm64-v8a"
 
           mkdir -p "$JNI_DST"
           cp -f "$JNI_SRC"/*.so "$JNI_DST/"
+
+          rm -rf build-android-libmain
+          "$CMAKE" -S . -B build-android-libmain \
+            -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$NINJA" \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-29 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PREFIX"
+
+          "$CMAKE" --build build-android-libmain -j "$(nproc)"
+          find build-android-libmain -name "libmain.so" -exec cp -f {} "$JNI_DST/" \;
           ls -la "$JNI_DST"
+
+      - name: Build APK with JDK 17
+        run: |
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
 
           cd android
           chmod +x gradlew
@@ -66,3 +87,4 @@ jobs:
           name: T5Jool-Android-APK
           path: out/T5Jool-alpha.apk
           if-no-files-found: error
+          
