@@ -187,4 +187,3 @@ PYEOF
           else
             echo "Pull request for branch '$TARGET_BRANCH' already exists."
           fi
-          
