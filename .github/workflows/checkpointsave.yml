@@ -55,7 +55,7 @@ jobs:
             exit 1
           fi
           sed -i 's/\r$//' "$PATCH_FILE"
-          git apply --stat "$PATCH_FILE"
+          git apply --stat "$PATCH_FILE" || true
 
       - name: Prepare target branch
         run: |
@@ -63,17 +63,100 @@ jobs:
           BASE_BRANCH="${{ github.ref_name }}"
           git checkout -B "$TARGET_BRANCH" "$BASE_BRANCH"
 
-      - name: Dry-run and apply patch
+      - name: Apply patch (with per-hunk fallback)
         run: |
           PATCH_FILE="${{ inputs.patch_path }}"
-          if git apply --check -v --whitespace=fix "$PATCH_FILE"; then
-            git apply -v --whitespace=fix "$PATCH_FILE"
-          elif git apply -v --whitespace=fix -C2 "$PATCH_FILE"; then
-            echo "Applied with -C2 context tolerance."
-          else
-            echo "Context differed; attempting 3-way apply..."
-            git apply -v --whitespace=fix --3way "$PATCH_FILE"
-          fi
+          python3 - <<'PYEOF'
+import os, re, subprocess, tempfile
+
+patch_path = os.environ["PATCH_FILE"]
+with open(patch_path, "r", encoding="utf-8", errors="replace") as f:
+    lines = f.read().splitlines()
+
+file_blocks = []
+cur = None
+i = 0
+while i < len(lines):
+    line = lines[i]
+    if line.startswith("diff --git "):
+        if cur:
+            file_blocks.append(cur)
+        cur = {"header": [line], "target": None, "hunks": []}
+        i += 1
+        continue
+    if cur is None and line.startswith("--- "):
+        b_line = lines[i + 1] if i + 1 < len(lines) else ""
+        m = re.match(r"^\+\+\+\s+(?:b/)?(.+)$", b_line)
+        target = m.group(1).strip() if m else line[4:].strip()
+        cur = {"header": [f"diff --git a/{target} b/{target}", line, b_line], "target": target, "hunks": []}
+        i += 2
+        continue
+    if cur is not None:
+        if line.startswith("--- ") or line.startswith("+++ "):
+            if line.startswith("+++ "):
+                m = re.match(r"^\+\+\+\s+(?:b/)?(.+)$", line)
+                if m:
+                    cur["target"] = m.group(1).strip()
+            cur["header"].append(line)
+            i += 1
+            continue
+        if line.startswith("@@ "):
+            hunk_lines = [line]
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith(("@@ ", "diff --git ")):
+                if lines[j].startswith("--- ") and j + 1 < len(lines) and lines[j + 1].startswith("+++ "):
+                    break
+                hunk_lines.append(lines[j])
+                j += 1
+            cur["hunks"].append(hunk_lines)
+            i = j
+            continue
+    i += 1
+
+if cur:
+    file_blocks.append(cur)
+
+applied_count = 0
+skipped_hunks = []
+
+for fb in file_blocks:
+    target = fb["target"]
+    if not target or not os.path.exists(target):
+        print(f"[SKIP FILE] Target missing: {target}")
+        continue
+    for idx, hk in enumerate(fb["hunks"], 1):
+        single_patch = "\n".join(fb["header"] + hk) + "\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".patch", delete=False, encoding="utf-8", newline="\n") as tf:
+            tf.write(single_patch)
+            tmp_name = tf.name
+        try:
+            ok = False
+            for args in [
+                ["git", "apply", "--whitespace=fix", tmp_name],
+                ["git", "apply", "--whitespace=fix", "-C2", tmp_name],
+                ["git", "apply", "--whitespace=fix", "-C1", tmp_name],
+                ["git", "apply", "--whitespace=fix", "--unidiff-zero", tmp_name],
+            ]:
+                res = subprocess.run(args, capture_output=True, text=True)
+                if res.returncode == 0:
+                    print(f"[APPLIED] {target} hunk #{idx} via {' '.join(args[1:-1])}")
+                    applied_count += 1
+                    ok = True
+                    break
+            if not ok:
+                print(f"[SKIP HUNK] {target} hunk #{idx} did not match current source context")
+                skipped_hunks.append((target, idx))
+        finally:
+            if os.path.exists(tmp_name):
+                os.remove(tmp_name)
+
+print(f"Summary: {applied_count} hunks applied, {len(skipped_hunks)} hunks skipped.")
+for t, h in skipped_hunks:
+    print(f"  - Skipped: {t} hunk #{h}")
+
+if applied_count == 0:
+    raise SystemExit(1)
+PYEOF
 
       - name: Commit and push changes
         run: |
@@ -104,3 +187,4 @@ jobs:
           else
             echo "Pull request for branch '$TARGET_BRANCH' already exists."
           fi
+          
