@@ -1,0 +1,47 @@
+name: Apply Checkpoint Patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Target branch name to apply the patch onto"
+        required: true
+        default: "Fixes"
+
+permissions:
+  contents: write
+
+jobs:
+  apply-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure Git user
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Apply patch to target branch
+        run: |
+          PATCH_FILE="t5jool_checkpoint_fix_complete_5_9_cod_single_active_save.patch"
+          if [ ! -f "$PATCH_FILE" ] && [ -f "patches/$PATCH_FILE" ]; then
+            PATCH_FILE="patches/$PATCH_FILE"
+          fi
+          git fetch origin "${{ inputs.branch }}"
+          git checkout -B "${{ inputs.branch }}" "origin/${{ inputs.branch }}"
+          if git apply --check "$PATCH_FILE"; then
+            git apply "$PATCH_FILE"
+          else
+            echo "Standard check failed; trying 3-way apply"
+            git apply --3way "$PATCH_FILE"
+          fi
+          git add -A
+          git commit -m "Apply CoD single active checkpoint save/resume patch"
+
+      - name: Push updated branch
+        run: |
+          git push -u origin "${{ inputs.branch }}" --force-with-lease
