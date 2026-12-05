@@ -37,9 +37,15 @@ jobs:
           chmod +x tools/android/*.sh
           ./tools/android/setup.sh
 
-      - name: Build Android APK
+      - name: Inspect android folder and build APK
         run: |
-          ./tools/android/build.sh
+          ls -la tools/android android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+          mkdir -p ../out
+          find app/build/outputs/apk -name "*.apk" -exec cp {} ../out/T5Jool-alpha.apk \;
+          ls -lh ../out/T5Jool-alpha.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
