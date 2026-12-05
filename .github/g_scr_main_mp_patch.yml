@@ -1,4 +1,4 @@
-name: Apply Checkpoint Patch
+name: Apply Patch g_scr_main_mp
 
 on:
   workflow_dispatch:
