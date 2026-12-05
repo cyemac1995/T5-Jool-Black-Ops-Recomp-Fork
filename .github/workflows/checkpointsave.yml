@@ -66,8 +66,14 @@ jobs:
       - name: Dry-run and apply patch
         run: |
           PATCH_FILE="${{ inputs.patch_path }}"
-          git apply --check -v --whitespace=fix "$PATCH_FILE"
-          git apply -v --whitespace=fix "$PATCH_FILE"
+          if git apply --check -v --whitespace=fix "$PATCH_FILE"; then
+            git apply -v --whitespace=fix "$PATCH_FILE"
+          elif git apply -v --whitespace=fix -C2 "$PATCH_FILE"; then
+            echo "Applied with -C2 context tolerance."
+          else
+            echo "Context differed; attempting 3-way apply..."
+            git apply -v --whitespace=fix --3way "$PATCH_FILE"
+          fi
 
       - name: Commit and push changes
         run: |
