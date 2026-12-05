@@ -37,7 +37,7 @@ jobs:
           chmod +x tools/android/*.sh
           ./tools/android/setup.sh
 
-      - name: Build libswresample and engine libraries
+      - name: Build zstd, libswresample, and engine libraries
         run: |
           DEPS="${T5_DEPS:-$HOME/t5jool-android}"
           SDK="${ANDROID_HOME:-$DEPS/sdk}"
@@ -54,6 +54,27 @@ jobs:
           BUILD="$DEPS/build"
           JNI_SRC="$PREFIX/jnilibs/arm64-v8a"
           JNI_DST="android/app/src/main/jniLibs/arm64-v8a"
+
+          if [ ! -f "$PREFIX/lib/libzstd.a" ]; then
+            ZSTD_VER="1.5.6"
+            rm -rf "$SRC/zstd-${ZSTD_VER}" "$BUILD/zstd"
+            curl -fL -o "$BUILD/zstd.tar.gz" "https://github.com/facebook/zstd/releases/download/v${ZSTD_VER}/zstd-${ZSTD_VER}.tar.gz"
+            tar -xzf "$BUILD/zstd.tar.gz" -C "$SRC"
+            "$CMAKE" -S "$SRC/zstd-${ZSTD_VER}/build/cmake" -B "$BUILD/zstd" \
+              -G Ninja \
+              -DCMAKE_MAKE_PROGRAM="$NINJA" \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-${API} \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+              -DZSTD_BUILD_STATIC=ON \
+              -DZSTD_BUILD_SHARED=OFF \
+              -DZSTD_BUILD_PROGRAMS=OFF \
+              -DZSTD_BUILD_TESTS=OFF
+            "$CMAKE" --build "$BUILD/zstd" -j "$(nproc)"
+            "$CMAKE" --install "$BUILD/zstd"
+          fi
 
           if [ ! -f "$PREFIX/lib/libswresample.so" ] && [ -d "$SRC/ffmpeg" ]; then
             rm -rf "$BUILD/ffmpeg-swr" && mkdir -p "$BUILD/ffmpeg-swr"
@@ -98,7 +119,7 @@ jobs:
             -DCMAKE_MAKE_PROGRAM="$NINJA" \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-29 \
+            -DANDROID_PLATFORM=android-${API} \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PREFIX" \
             -DT5_ANDROID_DEPS="$PREFIX"
