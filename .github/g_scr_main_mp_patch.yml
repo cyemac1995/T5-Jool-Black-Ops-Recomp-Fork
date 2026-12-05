@@ -6,11 +6,11 @@ on:
       patch_path:
         description: "Path to the patch file in the repository"
         required: true
-        default: "t5jool_checkpoint_fix_corrected.patch"
+        default: "g_scr_main_mp_checkpoint_hook.patch"
       source_branch:
         description: "Branch where the patch file is stored (leave blank to use checked-out branch)"
         required: false
-        default: "Fixes"
+        default: "fix/checkpoint-single-save"
       branch_name:
         description: "Target branch to create or update with the applied patch"
         required: true
