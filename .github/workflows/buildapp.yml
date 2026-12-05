@@ -37,20 +37,59 @@ jobs:
           chmod +x tools/android/*.sh
           ./tools/android/setup.sh
 
-      - name: Build engine libraries and stage native libraries
+      - name: Build libswresample and engine libraries
         run: |
           DEPS="${T5_DEPS:-$HOME/t5jool-android}"
           SDK="${ANDROID_HOME:-$DEPS/sdk}"
           NDK_VER="27.2.12479018"
+          API="29"
           NDK="$SDK/ndk/$NDK_VER"
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          CC="$TC/bin/aarch64-linux-android${API}-clang"
+          CXX="$TC/bin/aarch64-linux-android${API}-clang++"
           CMAKE="$SDK/cmake/3.22.1/bin/cmake"
           NINJA="$SDK/cmake/3.22.1/bin/ninja"
           PREFIX="$DEPS/prefix"
+          SRC="$DEPS/src"
+          BUILD="$DEPS/build"
           JNI_SRC="$PREFIX/jnilibs/arm64-v8a"
           JNI_DST="android/app/src/main/jniLibs/arm64-v8a"
 
+          if [ ! -f "$PREFIX/lib/libswresample.so" ] && [ -d "$SRC/ffmpeg" ]; then
+            rm -rf "$BUILD/ffmpeg-swr" && mkdir -p "$BUILD/ffmpeg-swr"
+            (cd "$BUILD/ffmpeg-swr" && "$SRC/ffmpeg/configure" \
+              --prefix="$PREFIX" \
+              --target-os=android \
+              --arch=aarch64 \
+              --cpu=armv8-a \
+              --enable-cross-compile \
+              --cc="$CC" \
+              --cxx="$CXX" \
+              --ar="$TC/bin/llvm-ar" \
+              --nm="$TC/bin/llvm-nm" \
+              --ranlib="$TC/bin/llvm-ranlib" \
+              --strip="$TC/bin/llvm-strip" \
+              --enable-pic \
+              --enable-shared \
+              --disable-static \
+              --disable-programs \
+              --disable-doc \
+              --disable-everything \
+              --enable-swresample \
+              --disable-avcodec \
+              --disable-avformat \
+              --disable-avdevice \
+              --disable-avfilter \
+              --disable-swscale \
+              --disable-postproc \
+              --disable-network)
+            sed -i 's/^SLIBNAME_WITH_VERSION=.*/SLIBNAME_WITH_VERSION=$(SLIBNAME)/; s/^SLIBNAME_WITH_MAJOR=.*/SLIBNAME_WITH_MAJOR=$(SLIBNAME)/; s/^SLIB_INSTALL_NAME=.*/SLIB_INSTALL_NAME=$(SLIBNAME)/; s/^SLIB_INSTALL_LINKS=.*/SLIB_INSTALL_LINKS=/' "$BUILD/ffmpeg-swr/ffbuild/config.mak"
+            make -C "$BUILD/ffmpeg-swr" -j "$(nproc)"
+            make -C "$BUILD/ffmpeg-swr" install
+          fi
+
           mkdir -p "$JNI_DST"
-          cp -f "$JNI_SRC"/*.so "$JNI_DST/"
+          cp -f "$JNI_SRC"/*.so "$JNI_DST/" 2>/dev/null || true
           cp -f "$PREFIX"/lib/*.so "$JNI_DST/" 2>/dev/null || true
 
           rm -rf build-android-engine
