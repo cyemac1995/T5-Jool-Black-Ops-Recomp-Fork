@@ -6,7 +6,7 @@ on:
       patch_path:
         description: "Path to the patch file in the repository"
         required: true
-        default: "t5jool_checkpoint_fix_corrected.patch"
+        default: "Fixes/t5jool_checkpoint_fix_corrected.patch"
       branch_name:
         description: "Target branch to create or update with the applied patch"
         required: true
@@ -39,6 +39,13 @@ jobs:
       - name: Validate and normalize patch file
         run: |
           PATCH_FILE="${{ inputs.patch_path }}"
+          if [ ! -f "$PATCH_FILE" ]; then
+            echo "Not found at '$PATCH_FILE' on branch '${{ github.ref_name }}'. Checking workspace and Fixes branch..."
+            ls -la
+            ls -la Fixes 2>/dev/null || ls -la fixes 2>/dev/null || true
+            git fetch origin Fixes 2>/dev/null || true
+            git checkout origin/Fixes -- "$PATCH_FILE" 2>/dev/null || true
+          fi
           if [ ! -f "$PATCH_FILE" ]; then
             echo "Error: Patch file '$PATCH_FILE' not found."
             exit 1
