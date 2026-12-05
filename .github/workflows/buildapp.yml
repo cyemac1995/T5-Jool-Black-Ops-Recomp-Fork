@@ -1,0 +1,49 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag to build"
+        required: true
+        default: "fix/checkpoint-single-save"
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+
+      - name: Clean up stray patch file if present
+        run: rm -f t5jool_checkpoint_fix_corrected.patch
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git curl unzip openjdk-17-jdk-headless meson ninja-build \
+            cmake clang lld python3 python3-pip pkg-config
+
+      - name: Run Android SDK/NDK and dependency setup
+        run: |
+          sed -i 's/\r$//' tools/android/*.sh
+          chmod +x tools/android/*.sh
+          ./tools/android/setup.sh
+
+      - name: Build Android APK
+        run: |
+          ./tools/android/build.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: T5Jool-Android-APK
+          path: out/T5Jool-alpha.apk
+          if-no-files-found: error
