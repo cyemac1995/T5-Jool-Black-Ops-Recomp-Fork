@@ -1,0 +1,89 @@
+name: Apply Checkpoint Patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      patch_path:
+        description: "Path to the patch file in the repository"
+        required: true
+        default: "t5jool_checkpoint_fix_corrected.patch"
+      branch_name:
+        description: "Target branch to create or update with the applied patch"
+        required: true
+        default: "fix/checkpoint-single-save"
+      create_pr:
+        description: "Open a pull request to the default branch after pushing"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  apply-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure Git and line endings
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config core.autocrlf false
+
+      - name: Validate and normalize patch file
+        run: |
+          PATCH_FILE="${{ inputs.patch_path }}"
+          if [ ! -f "$PATCH_FILE" ]; then
+            echo "Error: Patch file '$PATCH_FILE' not found."
+            exit 1
+          fi
+          sed -i 's/\r$//' "$PATCH_FILE"
+          git apply --stat "$PATCH_FILE"
+
+      - name: Prepare target branch
+        run: |
+          TARGET_BRANCH="${{ inputs.branch_name }}"
+          BASE_BRANCH="${{ github.ref_name }}"
+          git checkout -B "$TARGET_BRANCH" "$BASE_BRANCH"
+
+      - name: Dry-run and apply patch
+        run: |
+          PATCH_FILE="${{ inputs.patch_path }}"
+          git apply --check -v --whitespace=fix "$PATCH_FILE"
+          git apply -v --whitespace=fix "$PATCH_FILE"
+
+      - name: Commit and push changes
+        run: |
+          TARGET_BRANCH="${{ inputs.branch_name }}"
+          PATCH_FILE="${{ inputs.patch_path }}"
+          if git diff --quiet && git diff --cached --quiet; then
+            echo "No changes produced by patch."
+            exit 1
+          fi
+          git add -A
+          git commit -m "Apply checkpoint patch (${PATCH_FILE})"
+          git push --force-with-lease -u origin "$TARGET_BRANCH"
+
+      - name: Create Pull Request (optional)
+        if: ${{ inputs.create_pr }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_BRANCH: ${{ inputs.branch_name }}
+          BASE_BRANCH: ${{ github.ref_name }}
+          PATCH_FILE: ${{ inputs.patch_path }}
+        run: |
+          if ! gh pr view "$TARGET_BRANCH" --json number >/dev/null 2>&1; then
+            gh pr create \
+              --base "$BASE_BRANCH" \
+              --head "$TARGET_BRANCH" \
+              --title "Apply checkpoint patch: ${PATCH_FILE}" \
+              --body "Automated patch application from \`${PATCH_FILE}\`."
+          else
+            echo "Pull request for branch '$TARGET_BRANCH' already exists."
+          fi
