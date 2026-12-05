@@ -37,7 +37,7 @@ jobs:
           chmod +x tools/android/*.sh
           ./tools/android/setup.sh
 
-      - name: Build libmain.so and stage native libraries
+      - name: Build engine libraries and stage native libraries
         run: |
           DEPS="${T5_DEPS:-$HOME/t5jool-android}"
           SDK="${ANDROID_HOME:-$DEPS/sdk}"
@@ -51,9 +51,10 @@ jobs:
 
           mkdir -p "$JNI_DST"
           cp -f "$JNI_SRC"/*.so "$JNI_DST/"
+          cp -f "$PREFIX"/lib/*.so "$JNI_DST/" 2>/dev/null || true
 
-          rm -rf build-android-libmain
-          "$CMAKE" -S . -B build-android-libmain \
+          rm -rf build-android-engine
+          "$CMAKE" -S . -B build-android-engine \
             -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$NINJA" \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
@@ -62,8 +63,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PREFIX"
 
-          "$CMAKE" --build build-android-libmain -j "$(nproc)"
-          find build-android-libmain -name "libmain.so" -exec cp -f {} "$JNI_DST/" \;
+          "$CMAKE" --build build-android-engine -j "$(nproc)"
+          find build-android-engine -name "*.so" -exec cp -f {} "$JNI_DST/" \;
           ls -la "$JNI_DST"
 
       - name: Build APK with JDK 17
