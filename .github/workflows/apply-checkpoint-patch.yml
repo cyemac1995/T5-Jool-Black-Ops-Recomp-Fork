@@ -1,8 +1,36 @@
-- name: Apply patch to target branch
+name: Apply Checkpoint Patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Target branch name to apply the patch onto"
+        required: true
+        default: "Fixes"
+
+permissions:
+  contents: write
+
+jobs:
+  apply-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure Git user
         run: |
-          PATCH_FILE="t5jool_checkpoint_fix_complete_5_9_cod_single_active_save.patch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Apply patch to target branch
+        env:
+          PATCH_FILE: t5jool_checkpoint_fix_complete_5_9_cod_single_active_save.patch
+        run: |
           if [ ! -f "$PATCH_FILE" ] && [ -f "patches/$PATCH_FILE" ]; then
-            PATCH_FILE="patches/$PATCH_FILE"
+            export PATCH_FILE="patches/$PATCH_FILE"
           fi
 
           git fetch origin "${{ inputs.branch }}"
@@ -12,8 +40,7 @@
           from pathlib import Path
           import os
 
-          patch_name = os.environ["PATCH_FILE"]
-          p = Path(patch_name)
+          p = Path(os.environ["PATCH_FILE"])
           raw = p.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
           lines = raw.split(b"\n")
           fixed = []
@@ -26,7 +53,6 @@
                   in_hunk = True
                   fixed.append(line)
               elif in_hunk and line == b"":
-                  # Context lines in unified diffs require a leading space even when blank
                   fixed.append(b" ")
               else:
                   fixed.append(line)
@@ -40,3 +66,7 @@
           git apply --whitespace=fix "$PATCH_FILE" || git apply --3way --whitespace=fix "$PATCH_FILE"
           git add -A
           git commit -m "Apply CoD single active checkpoint save/resume patch"
+
+      - name: Push updated branch
+        run: |
+          git push -u origin "${{ inputs.branch }}" --force-with-lease
