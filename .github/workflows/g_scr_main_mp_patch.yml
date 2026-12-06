@@ -1,4 +1,4 @@
-name: Apply Patch g_scr_main_mp
+name: Apply Trial Patch 1
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       patch_path:
         description: "Path to the patch file in the repository"
         required: true
-        default: "g_scr_main_mp_checkpoint_hook.patch"
+        default: "trial_fix1.patch"
       source_branch:
         description: "Branch where the patch file is stored (leave blank to use checked-out branch)"
         required: false
