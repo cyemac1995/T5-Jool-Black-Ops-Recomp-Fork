@@ -74,6 +74,8 @@ public class LauncherActivity extends Activity {
     private static final int REQ_DRIVER = 1;
     private static final int REQ_FOLDER = 2;
     private static final int REQ_LSFG_DLL = 3;
+    private static final int REQ_MOD_FILES = 4;
+    private static final int REQ_MOD_FOLDER = 5;
 
     // tema (0.13, "tactical HUD"): quasi nero con una griglia tenue, pannelli squadrati, rosso per selezione e azioni
     private static final int BG = Color.rgb(7, 8, 10);
@@ -1281,7 +1283,9 @@ public class LauncherActivity extends Activity {
         section("PLAYER");
         textField("Player name", "Shown to the other players in co-op", mSettings.playerName, "Player", false,
             v -> mSettings.playerName = v.trim());
-        section("MODS", "Community mods made with the Black Ops mod tools: put each one in mods/<name>/ in the game folder");
+        section("MODS", "Community mods and custom maps made with the Black Ops mod tools");
+        card("Install a mod or custom map", "From a .zip you downloaded, its .ff files or an extracted folder",
+            "Pick", chevron(), v -> pickModSource());
         {
             List<String> mods = T5Settings.mods(mSettings.gameDir);
             String[] labels = new String[mods.size() + 1];
@@ -1854,6 +1858,170 @@ public class LauncherActivity extends Activity {
     }
 
     // ------------------------------------------------------------------------- cartella del gioco
+    // ------------------------------------------------------------------------- mod installer (0.18)
+    private File modsDir() {
+        File d = new File(mSettings.gameDir, "mods");
+        d.mkdirs();
+        return d;
+    }
+
+    private void pickModSource() {
+        new AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Install a mod or custom map")
+            .setMessage("Pick the .zip you downloaded, or the mod's files (mod.ff, the map's .ff and the rest), "
+                + "or a folder you already extracted.\n\n.7z and .rar archives: extract them first, for example with ZArchiver, "
+                + "then pick the folder. Windows .exe installers: run them on a PC (or open them with 7-Zip) and copy the "
+                + "mods folder they create.")
+            .setPositiveButton("Zip or files", (d, w) -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                try {
+                    startActivityForResult(i, REQ_MOD_FILES);
+                } catch (Exception e) {
+                    toast("No file picker available");
+                }
+            })
+            .setNeutralButton("Folder", (d, w) -> {
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_MOD_FOLDER);
+                } catch (Exception e) {
+                    toast("No folder picker available");
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private String displayName(Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri,
+                new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null)
+                return c.getString(0);
+        } catch (Exception ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        return last == null ? "file" : last.substring(last.lastIndexOf('/') + 1);
+    }
+
+    private void installModFiles(List<Uri> uris) {
+        if (uris.isEmpty())
+            return;
+        List<Uri> zips = new ArrayList<>(), loose = new ArrayList<>();
+        List<String> zipNames = new ArrayList<>(), looseNames = new ArrayList<>();
+        String unsupported = null;
+        for (Uri u : uris) {
+            String n = displayName(u), l = n.toLowerCase(Locale.US);
+            if (l.endsWith(".zip")) { zips.add(u); zipNames.add(n); }
+            else if (l.endsWith(".7z") || l.endsWith(".rar") || l.endsWith(".exe")) unsupported = n;
+            else { loose.add(u); looseNames.add(n); }
+        }
+        if (zips.isEmpty() && loose.isEmpty() && unsupported != null) {
+            boolean exe = unsupported.toLowerCase(Locale.US).endsWith(".exe");
+            new AlertDialog.Builder(this, dialogTheme())
+                .setTitle("Extract it first")
+                .setMessage(exe
+                    ? unsupported + " is a Windows installer. Run it on a PC (pointing it at any folder) or open it with 7-Zip, "
+                        + "then copy the mods/<name> folder it creates to this device and install that folder."
+                    : unsupported + " has to be extracted first, for example with ZArchiver. Then come back and pick the folder.")
+                .setPositiveButton("OK", null)
+                .show();
+            return;
+        }
+        if (!zips.isEmpty()) {
+            runModInstall("Installing " + (zips.size() == 1 ? zipNames.get(0) : zips.size() + " archives"), progress -> {
+                ModInstaller.Result all = new ModInstaller.Result();
+                for (int k = 0; k < zips.size(); ++k) {
+                    final Uri u = zips.get(k);
+                    ModInstaller.Result r = ModInstaller.installZip(() -> getContentResolver().openInputStream(u),
+                        zipNames.get(k), modsDir(), progress);
+                    all.installed.addAll(r.installed);
+                    all.warnings.addAll(r.warnings);
+                    if (r.error != null)
+                        all.error = all.error == null ? r.error : all.error + "\n\n" + r.error;
+                }
+                return all;
+            });
+            return;
+        }
+        // loose files: they all go in one mod folder, named after the map they carry
+        String guess = null;
+        for (String n : looseNames) {
+            String l = n.toLowerCase(Locale.US);
+            if (l.endsWith(".ff") && !l.equals("mod.ff") && !l.startsWith("en_")) { guess = ModInstaller.stem(n); break; }
+        }
+        if (guess == null)
+            guess = ModInstaller.stem(looseNames.get(0));
+        final EditText name = new EditText(this);
+        name.setText(guess);
+        name.setSingleLine(true);
+        new AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Mod folder name")
+            .setMessage("The " + loose.size() + " files go in mods/<name>/. Use the mod's own name if you know it.")
+            .setView(name)
+            .setPositiveButton("Install", (d, w) -> {
+                List<ModInstaller.Opener> openers = new ArrayList<>();
+                for (Uri u : loose)
+                    openers.add(() -> getContentResolver().openInputStream(u));
+                String chosen = name.getText().toString();
+                runModInstall("Installing " + ModInstaller.cleanName(chosen),
+                    progress -> ModInstaller.installFiles(looseNames, openers, chosen, modsDir(), progress));
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private interface ModJob { ModInstaller.Result run(ModInstaller.Progress progress); }
+
+    private void runModInstall(String title, ModJob job) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(16), dp(24), dp(8));
+        TextView status = text("Starting...", 14, TEXT, false);
+        box.addView(status);
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = dp(16);
+        box.addView(bar, blp);
+        AlertDialog dlg = new AlertDialog.Builder(this, dialogTheme()).setTitle(title).setView(box).setCancelable(false).show();
+        new Thread(() -> {
+            ModInstaller.Result r;
+            try {
+                r = job.run(msg -> runOnUiThread(() -> status.setText(msg)));
+            } catch (Exception e) {
+                r = new ModInstaller.Result();
+                r.error = "Install failed: " + e.getMessage();
+            }
+            final ModInstaller.Result res = r;
+            runOnUiThread(() -> {
+                dlg.dismiss();
+                StringBuilder m = new StringBuilder();
+                if (!res.installed.isEmpty())
+                    m.append("Installed in mods/: ").append(String.join(", ", res.installed)).append(".\n\n")
+                        .append("The launcher prepares its files the next time you play.");
+                for (String w : res.warnings)
+                    m.append("\n\n").append(w);
+                if (res.error != null)
+                    m.append(m.length() > 0 ? "\n\n" : "").append(res.error);
+                AlertDialog.Builder b = new AlertDialog.Builder(this, dialogTheme())
+                    .setTitle(res.installed.isEmpty() ? "Not installed" : "Mod installed")
+                    .setMessage(m.toString());
+                String first = null;
+                for (String n : res.installed)
+                    if (T5Settings.isMod(new File(modsDir(), n))) { first = n; break; }
+                if (first != null) {
+                    final String use = first;
+                    b.setPositiveButton("Use " + use, (d, w) -> { mSettings.mod = use; mSettings.save(this); showSettings(); })
+                        .setNegativeButton("Later", (d, w) -> showSettings());
+                } else
+                    b.setPositiveButton("OK", (d, w) -> showSettings());
+                b.show();
+            });
+        }, "T5ModInstall").start();
+    }
+
     private void pickFolder() {
         try {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_FOLDER);
@@ -2045,6 +2213,10 @@ public class LauncherActivity extends Activity {
     }
 
     private void ensureZones(Runnable then) {
+        ensureZones(then, false);
+    }
+
+    private void ensureZones(Runnable then, boolean anyway) {
         File game = new File(mSettings.gameDir);
         File kbz = new File(game, "kbz");
         List<File> all = new ArrayList<>();
@@ -2084,10 +2256,18 @@ public class LauncherActivity extends Activity {
                     }
                 }
         }
-        if (emptied > 0) {
+        if (emptied > 0 && !anyway) {
             // T5Jool: a 0 KB .ff is not always ours: a copy from the PC (MTP, a cable unplugged, a full phone,
-            // an archive that failed to extract) leaves empty files too
-            final String msg = mSettings.shrinkZones
+            // an archive that failed to extract) leaves empty files too. 0.18: the game no longer starts
+            // behind this message (it used to, and stopped at once with "Missing game file").
+            final boolean nx = new File(game, "switch").isDirectory() || game.getPath().contains("OpenBLOPS")
+                || new File(game, "OpenBLOPS-NX.nro").isFile();
+            final String msg = nx
+                ? emptied + " zone files are empty (0 KB), for example " + firstEmpty + ", and this looks like the "
+                  + "folder of the Switch version (OpenBLOPS-NX), which empties the zones it converted. Its kbz/ is "
+                  + "not complete for T5Jool. Copy the zone folder from your PC into a folder of its own (internal "
+                  + "storage is best) and choose that folder."
+                : mSettings.shrinkZones
                 ? emptied + " zone files were emptied by \"Shrink game files\", but their converted copy in kbz/ is "
                   + "gone. Copy the zone folder from your PC again."
                 : emptied + " zone files are empty (0 KB), for example " + firstEmpty + ". The copy from your PC did "
@@ -2095,9 +2275,11 @@ public class LauncherActivity extends Activity {
                   + "folder from your PC again, and check that the files have their full size.";
             new AlertDialog.Builder(this, dialogTheme())
                 .setTitle("Empty game files")
-                .setMessage(msg)
+                .setMessage(msg + "\n\nThe game will stop with \"Missing game file\" on any map that needs them.")
                 .setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton("Play anyway", (d, w) -> ensureZones(then, true))
                 .show();
+            return;
         }
         if (todo.isEmpty()) {
             then.run();
@@ -2473,8 +2655,24 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == REQ_MOD_FILES && result == RESULT_OK && data != null) {
+            List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null)
+                for (int i = 0; i < data.getClipData().getItemCount(); ++i)
+                    uris.add(data.getClipData().getItemAt(i).getUri());
+            else if (data.getData() != null)
+                uris.add(data.getData());
+            installModFiles(uris);
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null)
             return;
+        if (request == REQ_MOD_FOLDER) {
+            String path = treeUriToPath(data.getData());
+            runModInstall("Installing from " + new File(path).getName(),
+                progress -> ModInstaller.installFolder(new File(path), modsDir(), progress));
+            return;
+        }
         if (request == REQ_LSFG_DLL) {
             // Lossless.dll dell'utente: copiata nella memoria privata dell'app, non esce mai da qui
             File dst = T5Settings.lsfgDll(this);

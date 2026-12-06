@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Renderer
+- **OpenGL ES: fewer driver calls per draw**: the program, viewport, depth range and scissor are only set when they change, instead of on every draw. Busy maps make 4000-5000 draws a frame (Call of the Dead), and with OpenGL ES the draw path, not the GPU, was most of the frame
+- **No crash loading a Campaign or Zombies map with OpenGL ES on Mali GPUs** (Exynos 1380 / Mali-G68 and similar): the driver crashed reading the GPU frame timer. The timer is now off on Mali and on drivers without the timer extension, and turns itself off if it cannot start; the overlay then shows no GPU time
+
+### Launcher
+- **Empty game files stop the launch** instead of showing their warning behind a game that then quits with "Missing game file"; "Play anyway" is still there. The warning recognizes the Switch version's (OpenBLOPS-NX) folder, whose zones are emptied after its own conversion, and explains to copy the zone folder from the PC instead
+
+### Mods and custom maps
+- **Mods that build weapons from attachment files work** (T5 Bot Warfare and others): building a weapon from its base and attachment files read the second file over the list of file names, so every such weapon failed ("Could not load base or attachment file weapons/mp/\displayName\...") and the game ran out of its 15 MB working memory. That memory is now 64 MB
+- **Install mods and custom maps from the launcher**: Settings > Mods > Install a mod or custom map. Pick the .zip you downloaded, the mod's files, or a folder you already extracted; the launcher finds the mod inside (a `mods/<name>/` folder, a folder with the .ff files, or the files at the archive's root) and copies it into `mods/`, then offers to use it. .7z and .rar archives need extracting first (for example with ZArchiver); for Windows .exe installers it explains what to do
+
+### Campaign
+- **Checkpoints are saved to disk, and RESUME GAME continues from the last one**, as on PC. Before, checkpoints only lived in memory: closing the game or quitting to the menu lost them, and RESUME GAME restarted the mission from its beginning. Every checkpoint is now written to `players/campaign_checkpoint.t5ck` in the game's home folder; RESUME GAME loads its mission with the difficulty it was saved on and puts you back at that checkpoint. Starting a mission any other way (new game, mission select, the next mission) replaces it
+- **SAVE AND QUIT is back in the pause menu**: it only showed to a profile signed in to Xbox Live
+
 ## v0.17-alpha
 *December 2026*
 
